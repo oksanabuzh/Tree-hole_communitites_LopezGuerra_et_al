@@ -59,16 +59,16 @@ Commynity_dat %>%
   write_csv("data/processed_data/Community_2023_2024_DNAcorrected.csv")
 
 
-
-# Body size data -------------------------------------------------------------
-
-## Join with body size measurements ----------------------------------------------
-
-# check if there are repetitions in Sp_ID 
+# check Sp_ID 
 Commynity_dat %>% 
   count(Sp_ID_DNA_corrected, Morphosp_ID) %>% 
   arrange(desc(n)) %>% 
   print(n=Inf)
+
+
+# Body size data -------------------------------------------------------------
+
+## Body size measurements ----------------------------------------------
 
 # All body size data (own measurements) 
 body_size_all <- read_csv("data/raw_data/traits/body_measurements_merged_final.csv") %>%
@@ -100,6 +100,22 @@ BodySize_mean_Sp_ID <- body_size_all %>%
 BodySize_mean_Sp_ID %>% 
   print(n=Inf)
 
+
+## Taxonomic information for each Sp_ID ----------------------------
+Taxon_inf <- read_csv("data/raw_data/SpID_taxonomic_info.csv") %>%
+  select(Species_ID, Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, Infraorder, Suborder, Order) %>%
+  filter(!is.na(Species_ID))%>%
+  group_by(Species_ID) %>%
+  # collapse to one row per Species_ID with taking first non-missing values
+  summarise(
+    across(everything(), ~ dplyr::first(na.omit(.x))),  
+    .groups = "drop"
+  )
+
+BodySize_mean_Sp_ID %>% 
+ # select(Sp_ID) %>%
+  left_join(Taxon_inf, by = c("Sp_ID" = "Species_ID")) %>% 
+ write_csv("data/processed_data/BodySize_check.csv")
 
 # Summarised body size data by Genus -------------------------------------------
 

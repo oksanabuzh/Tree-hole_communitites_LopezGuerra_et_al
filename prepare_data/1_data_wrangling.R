@@ -189,15 +189,12 @@ BodySize_mean_Sp_ID %>%
 
 # Merge taxonomic info with body size data --------------------------
 
-# Individual level:
+## Individual level: -------------------
 BodySize_Indiv_level <- body_size_all %>% 
   left_join(Taxon_inf_Sp_ID, by = c("Sp_ID" = "Species_ID")) 
 
 
-BodySize_Indiv_level %>% 
-  group_by( Sp_ID) %>%
-  summarise(n = n(), .groups = "drop") %>%
-  filter(n > 1) 
+
 
 
 BodySize_Indiv_level %>% 
@@ -210,9 +207,16 @@ BodySize_Indiv_level %>%
 
 
 
-# Species_ID level:
+## Species_ID level: ---------
+
 BodySize_mean_Sp_ID_ <- BodySize_mean_Sp_ID %>% 
   left_join(Taxon_inf_Sp_ID, by = c("Sp_ID" = "Species_ID")) 
+
+names(BodySize_mean_Sp_ID_)
+BodySize_mean_Sp_ID_ %>% 
+  group_by( Sp_ID) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  filter(n > 1) 
 
 BodySize_mean_Sp_ID_ %>% 
  write_csv("data/processed_data/BodySize_grouped_Sp_ID_level.csv")

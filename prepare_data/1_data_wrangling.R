@@ -83,6 +83,7 @@ Taxon_inf %>%
 
 
 # Species_ID level:
+# Species_ID (not morphospecies) was used for coding body size data
 Taxon_inf_Sp_ID <- Taxon_inf %>%
   select(-Morphosp, - Taxon_in_data) %>% 
   group_by(Species_ID) %>%
@@ -97,7 +98,7 @@ Taxon_inf_Sp_ID <- Taxon_inf %>%
 # Bodz siye data are coded by  Species_ID (not Morphospecies)
 
 # Individual level:
-body_size_all <- read_csv("data/raw_data/traits/body_measurements_merged_final.csv") %>%
+body_size <- read_csv("data/raw_data/traits/body_measurements_merged_final.csv") %>%
   rename(Sp_ID=Species_ID) %>% 
   rename(dry_weight_mg = "dry_weight _mg") %>% 
   dplyr::select(Sp_ID, Individual_ID, length_mm, wet_weight_mg, dry_weight_mg, weight_individually) %>% 
@@ -120,18 +121,21 @@ body_size_all <- read_csv("data/raw_data/traits/body_measurements_merged_final.c
     weight_individually == FALSE,
     dry_weight_mg / n_distinct(Individual_ID),
     dry_weight_mg)) %>% 
+  mutate(weight_individually = if_else(is.na(weight_individually), TRUE, weight_individually)) %>%
+  mutate(wet_weight_source = ifelse(weight_individually == FALSE, "Collective sample", "Individual smaple"),
+         dry_weight_source = ifelse(weight_individually == FALSE, "Collective sample", "Individual smaple")) %>%
   ungroup() %>% 
   select(-weight_individually)
 
 
 
-names(body_size_all)
+names(body_size)
 
 
 ## Add dry weight from Wet weight measured  -------------------------
 
 # Wet weight present but dry mass missing  
-body_size_all %>% 
+body_size %>% 
   filter(!is.na(wet_weight_mg) & is.na(dry_weight_mg)) %>% 
     select(Sp_ID, Individual_ID, wet_weight_mg, dry_weight_mg) 
 
@@ -140,14 +144,20 @@ body_size_all %>%
 DM_prc <- read_csv("data/literature_data/Body_dry_matter_content.csv")
 DM_prc
 
-body_size_all <- body_size_all %>% 
+body_size_all <- body_size %>% 
     left_join(DM_prc %>% 
               select(Sp_ID, ethan_corrected_dm_pct), 
             by = c("Sp_ID")) %>%
+  mutate(dry_weight_source = ifelse(is.na(dry_weight_mg) & !is.na(wet_weight_mg),
+                                    "Estimated from wet weight using DM %", 
+                                    dry_weight_source)) %>%
   mutate(dry_weight_mg = ifelse(is.na(dry_weight_mg) & !is.na(wet_weight_mg),
                               wet_weight_mg * ethan_corrected_dm_pct / 100,
                               dry_weight_mg)) %>% 
   select(-ethan_corrected_dm_pct)
+
+body_size_all %>% 
+  distinct(dry_weight_source) 
 
 # Species_ID level:
 # Summarized body size data by Sp_ID
@@ -176,11 +186,6 @@ BodySize_mean_Sp_ID <- body_size_all %>%
 BodySize_mean_Sp_ID %>% 
   print(n=Inf)
 
-BodySize_mean_Sp_ID %>% 
-  group_by( Sp_ID) %>% 
-  summarise(n = n(), .groups = "drop") %>%
-  arrange(desc(n)) 
-
 
 # Merge taxonomic info with body size data --------------------------
 
@@ -197,7 +202,7 @@ BodySize_Indiv_level %>%
 
 BodySize_Indiv_level %>% 
   filter(is.na(Order))
-# 3 Sp_ID are not in datasets
+# 3 Sp_ID are not in any of the  datasets
 
 BodySize_Indiv_level %>% 
   filter(!is.na(Order)) %>% 

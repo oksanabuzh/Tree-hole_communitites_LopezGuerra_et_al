@@ -68,15 +68,89 @@ Commynity_dat %>%
 
 # Body size data -------------------------------------------------------------
 
-## Body size measurements ----------------------------------------------
+# I) Taxonomic information for each Sp_ID ----------------------------
+
+Taxon_inf <- read_csv("data/raw_data/SpID_taxonomic_info.csv") %>%
+  rename(Morphosp = "Full name ID species/morphospecies(for papaer2)") %>%
+  select(Species_ID, Taxon_in_data, Morphosp, Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, Infraorder, Suborder, Order)
+
+# Are there duplicates in Species_ID?
+Taxon_inf %>% 
+  group_by(Species_ID) %>% 
+  summarise(n = n(), .groups = "drop") %>%
+  arrange(desc(n))
+# some species_ID have different morphospecies
+
+
+# Species_ID level:
+Taxon_inf_Sp_ID <- Taxon_inf %>%
+  select(-Morphosp, - Taxon_in_data) %>% 
+  group_by(Species_ID) %>%
+  # collapse to one row per Species_ID with taking first non-missing values
+  summarise(
+    across(everything(), ~ dplyr::first(na.omit(.x))),  
+    .groups = "drop")
+
+# II) Body size measurements ----------------------------------------------
 
 # All body size data (own measurements) 
+# Bodz siye data are coded by  Species_ID (not Morphospecies)
+
+# Individual level:
 body_size_all <- read_csv("data/raw_data/traits/body_measurements_merged_final.csv") %>%
   rename(Sp_ID=Species_ID) %>% 
   rename(dry_weight_mg = "dry_weight _mg") %>% 
-  dplyr::select(Sp_ID, wet_weight_mg, length_mm, dry_weight_mg)
+  dplyr::select(Sp_ID, Individual_ID, length_mm, wet_weight_mg, dry_weight_mg, weight_individually) %>% 
+  # Correct taxa names:
+  mutate(Sp_ID=case_when(Sp_ID=="Fanii_unk1" ~ "Faniidae",
+                         Sp_ID=="Dasyhelea_sp7" ~ "Dashylea_sp",
+                         Sp_ID=="Unk_Dip20" ~ "Doli_sp",
+                         Sp_ID=="Unk_Dip7" ~ "Dip_unk_7",  
+                         Sp_ID=="Unk_Dip29" ~ "Unk_Col28_Unk_Dip29",
+                         TRUE ~ Sp_ID)) %>%
+  # Correct weight by group measurements: 
+  # weight_individually==TRUE - individuals were weighed individually; no correction is needed.
+  # weight_individually==FALSE - individuals were weighed collectively; total weight should be divided by the number of individuals.
+  group_by(Sp_ID) %>% 
+  mutate(wet_weight_mg = ifelse(
+    weight_individually == FALSE,
+    wet_weight_mg / n_distinct(Individual_ID),
+    wet_weight_mg)) %>% 
+  mutate(dry_weight_mg = ifelse(
+    weight_individually == FALSE,
+    dry_weight_mg / n_distinct(Individual_ID),
+    dry_weight_mg)) %>% 
+  ungroup() %>% 
+  select(-weight_individually)
 
-# Summarised body size data by Sp_ID
+
+
+names(body_size_all)
+
+
+## Add dry weight from Wet weight measured  -------------------------
+
+# Wet weight present but dry mass missing  
+body_size_all %>% 
+  filter(!is.na(wet_weight_mg) & is.na(dry_weight_mg)) %>% 
+    select(Sp_ID, Individual_ID, wet_weight_mg, dry_weight_mg) 
+
+# Literature data for dry matter content (DM) 
+# created by "prepare_data/Body_dry_matter_content.R"
+DM_prc <- read_csv("data/literature_data/Body_dry_matter_content.csv")
+DM_prc
+
+body_size_all <- body_size_all %>% 
+    left_join(DM_prc %>% 
+              select(Sp_ID, ethan_corrected_dm_pct), 
+            by = c("Sp_ID")) %>%
+  mutate(dry_weight_mg = ifelse(is.na(dry_weight_mg) & !is.na(wet_weight_mg),
+                              wet_weight_mg * ethan_corrected_dm_pct / 100,
+                              dry_weight_mg)) %>% 
+  select(-ethan_corrected_dm_pct)
+
+# Species_ID level:
+# Summarized body size data by Sp_ID
 BodySize_mean_Sp_ID <- body_size_all %>% 
   summarise(Sp_ID_wet_weight = mean(wet_weight_mg, na.rm = TRUE), 
             Sp_ID_wet_weight_sd = sd(wet_weight_mg, na.rm = TRUE),
@@ -88,8 +162,10 @@ BodySize_mean_Sp_ID <- body_size_all %>%
             Sp_ID_dry_weight_sd = sd(dry_weight_mg, na.rm = TRUE),
             Sp_ID_dry_weight_min = min(dry_weight_mg, na.rm = TRUE),
             Sp_ID_dry_weight_max = max(dry_weight_mg, na.rm = TRUE),
-             Sp_ID_Indiv_n = n(),
-             Body_size_level = "Sp_ID",
+            Indiv_n_wet_weight = sum(!is.na(wet_weight_mg)),
+            Indiv_n_dry_weight_n = sum(!is.na(dry_weight_mg)),
+            Indiv_n_length_n     = sum(!is.na(length_mm)),
+            Sp_ID_Body_size_level = "Sp_ID",
             .by = c("Sp_ID")) %>% 
   # replace NaN with NA across all numeric columns: mean(..., na.rm = TRUE) returns NaN when there are no non-missing values in the group (no data to average).
   mutate(across(where(is.numeric), ~ ifelse(is.nan(.), NA_real_, .))) %>% 
@@ -100,154 +176,332 @@ BodySize_mean_Sp_ID <- body_size_all %>%
 BodySize_mean_Sp_ID %>% 
   print(n=Inf)
 
-
-## Taxonomic information for each Sp_ID ----------------------------
-Taxon_inf <- read_csv("data/raw_data/SpID_taxonomic_info.csv") %>%
-  select(Species_ID, Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, Infraorder, Suborder, Order) %>%
-  filter(!is.na(Species_ID))%>%
-  group_by(Species_ID) %>%
-  # collapse to one row per Species_ID with taking first non-missing values
-  summarise(
-    across(everything(), ~ dplyr::first(na.omit(.x))),  
-    .groups = "drop"
-  )
-
 BodySize_mean_Sp_ID %>% 
- # select(Sp_ID) %>%
-  left_join(Taxon_inf, by = c("Sp_ID" = "Species_ID")) %>% 
- write_csv("data/processed_data/BodySize_check.csv")
-
-# Summarised body size data by Genus -------------------------------------------
+  group_by( Sp_ID) %>% 
+  summarise(n = n(), .groups = "drop") %>%
+  arrange(desc(n)) 
 
 
+# Merge taxonomic info with body size data --------------------------
 
-# Summarised body size data by Family_DNA_corrected
+# Individual level:
+BodySize_Indiv_level <- body_size_all %>% 
+  left_join(Taxon_inf_Sp_ID, by = c("Sp_ID" = "Species_ID")) 
 
-BodySize_mean_Family_DNA_corrected <- body_size_all %>% 
-  left_join(traits_2023_2024 %>% 
-              select(Sp_ID, Family_DNA_corrected), 
-            by = "Sp_ID") %>% 
-  relocate(Family_DNA_corrected, .after = Sp_ID) %>% 
-  summarise(
-    Family_DNA_wet_weight_mg = mean(wet_weight_mg, na.rm = TRUE),
-    Family_DNA_wet_weight_mg_sd = sd(wet_weight_mg, na.rm = TRUE),
-    Family_DNA_length_mm = mean(length_mm, na.rm = TRUE),
-    Family_DNA_length_mm_sd = sd(length_mm, na.rm = TRUE),
-    Family_DNA_dry_weight_mg = mean(dry_weight_mg, na.rm = TRUE),
-    Family_DNA_dry_weight_mg_sd = sd(dry_weight_mg, na.rm = TRUE),
-    Family_DNA_dry_weight_mg_min = min(dry_weight_mg, na.rm = TRUE),
-    Family_DNA_dry_weight_mg_max = max(dry_weight_mg, na.rm = TRUE),
-    Family_DNA_Indiv_n = sum(!is.na(dry_weight_mg)), # non-missing weight rows,
-    # Family_DNA_Indiv_n = n(), # all rows, including missing weight rows
-    .by = "Family_DNA_corrected") %>% 
+
+BodySize_Indiv_level %>% 
+  group_by( Sp_ID) %>%
+  summarise(n = n(), .groups = "drop") %>%
+  filter(n > 1) 
+
+
+BodySize_Indiv_level %>% 
+  filter(is.na(Order))
+# 3 Sp_ID are not in datasets
+
+BodySize_Indiv_level %>% 
+  filter(!is.na(Order)) %>% 
+  write_csv("data/processed_data/BodySize_Indiv_level_all_datasets.csv")
+
+
+
+# Species_ID level:
+BodySize_mean_Sp_ID_ <- BodySize_mean_Sp_ID %>% 
+  left_join(Taxon_inf_Sp_ID, by = c("Sp_ID" = "Species_ID")) 
+
+BodySize_mean_Sp_ID_ %>% 
+ write_csv("data/processed_data/BodySize_grouped_Sp_ID_level.csv")
+
+
+# Gap filling for missing body size data --------------------------------------
+
+
+# 1) Gapfill with own data -----------------------------------------------------
+
+# Until which taxonomic level can we fill the gaps with our own data?
+BodySize_Indiv_level %>% 
+  filter(!is.na(Family)) %>% 
+  group_by(Sp_ID, Species, Genus, Family) %>%
+  count() %>% 
+  arrange(Family) %>%
+  print(n=Inf)
+
+
+## 1.1) Summarized body size data by Genus -------------------------------------------
+
+BodySize_Genus <- BodySize_Indiv_level %>% 
+  filter(!is.na(Genus)) %>% 
+  summarise(Genus_wet_weight = mean(wet_weight_mg, na.rm = TRUE), 
+            Genus_wet_weight_sd = sd(wet_weight_mg, na.rm = TRUE),
+            Genus_length = mean(length_mm, na.rm = TRUE),
+            Genus_length_sd = sd(length_mm, na.rm = TRUE),
+            Genus_dry_weight = mean(dry_weight_mg, na.rm = TRUE),
+            Genus_dry_weight_sd = sd(dry_weight_mg, na.rm = TRUE),
+            Genus_dry_weight_min = min(dry_weight_mg, na.rm = TRUE),
+            Genus_dry_weight_max = max(dry_weight_mg, na.rm = TRUE),
+            Genus_Indiv_n_wet_weight_n = sum(!is.na(wet_weight_mg)),
+            Genus_Indiv_n_dry_weight_n = sum(!is.na(dry_weight_mg)),
+            Genus_Indiv_n_length = sum(!is.na(length_mm)),
+            Genus_Body_size_level = "Genus",
+            .by = "Genus") %>%  
   # replace Inf with NA across all numeric columns: mean(..., na.rm = TRUE) returns Inf when there are no non-missing values in the group (no data to average).
   mutate(across(where(is.numeric), ~ replace(.x, is.infinite(.x), NA_real_)))
 
+## 1.2) Summarised body size data by Family ------------------------------------------
 
-BodySize_mean_Family_DNA_corrected %>% 
-  select(Family_DNA_corrected,  
-         Family_DNA_dry_weight_mg, Family_DNA_dry_weight_mg_sd, Family_DNA_dry_weight_mg_min, Family_DNA_dry_weight_mg_max, 
-  ) %>%
-  filter(Family_DNA_corrected == "Syrphidae") %>% 
-  print(n=Inf)
-
-# Merge summerised body size data with traits data, first by Sp_ID_DNAcorrected and then by Family_DNA_corrected, and fill NA with family mean if Sp_ID mean is not available, and then fill remaining NA with literature data for missing families (Tipulidae and Tabanidae)
-
-names(BodySize_mean_SpID_DNA_Corr)
-names(BodySize_mean_Family_DNA_corrected)
-
-traits_final <- traits_2023_2024 %>% 
-  mutate(Genus_DNA_corrected = ifelse(is.na(Genus_DNA_corrected), 
-                                      Family_DNA_corrected, Genus_DNA_corrected)) %>%
-  left_join(BodySize_mean_SpID_DNA_Corr, by = c("Sp_ID_DNAcorrected")) %>% 
- # relocate(c(Sp_ID_DNAcorrected, Sp_ID, wet_weight_mg, length_mm, dry_weight_mg, Indiv_n, Body_size_level),  
- #          .before = Order_DNA_corrected) %>% 
- left_join(BodySize_mean_Family_DNA_corrected, by = c("Family_DNA_corrected")) %>% 
-  mutate(Body_size_level = ifelse(is.na(Dry.weight_mg), "Family_DNA_corr", Body_size_level),
-         Indiv_n = ifelse(is.na(Dry.weight_mg), Family_DNA_Indiv_n, Indiv_n),
-         wet_weight_mg = ifelse(is.na(Wet.weight_mg), Family_DNA_wet_weight_mg, Wet.weight_mg),
-         wet_weight_mg_sd = ifelse(is.na(Wet.weight_mg_sd), Family_DNA_wet_weight_mg_sd, Wet.weight_mg_sd),
-         length_mm = ifelse(is.na(Length_mm), Family_DNA_length_mm, Length_mm),
-         length_mm_sd = ifelse(is.na(Length_mm_sd), Family_DNA_length_mm_sd, Length_mm_sd),
-         dry_weight_mg = ifelse(is.na(Dry.weight_mg), Family_DNA_dry_weight_mg, Dry.weight_mg),
-         dry_weight_mg_sd = ifelse(is.na(Dry.weight_mg_sd), Family_DNA_dry_weight_mg_sd, Dry.weight_mg_sd),
-         dry_weight_mg_min = ifelse(is.na(Dry.weight_mg_min), Family_DNA_dry_weight_mg_min, Dry.weight_mg_min),
-         dry_weight_mg_max = ifelse(is.na(Dry.weight_mg_max), Family_DNA_dry_weight_mg_max, Dry.weight_mg_max)
-           ) %>% 
-  # Fill NA with the literature data:
-  mutate(dry_weight_mg = ifelse(Family_DNA_corrected=="Tipulidae", 1.41, dry_weight_mg), # Table 3 in https://doi.org/10.3390/ijerph19063240 (Estimate based on the literature allometric relationship)
-         length_mm = ifelse(Family_DNA_corrected=="Tipulidae", 10, length_mm), # Table 3 in https://doi.org/10.3390/ijerph19063240 (Estimate based on the literature allometric relationship)
-         Indiv_n = ifelse(Family_DNA_corrected=="Tipulidae", 53, Indiv_n), # Table 2  in https://doi.org/10.3390/ijerph19063240
-         Body_size_level = ifelse(Family_DNA_corrected=="Tipulidae", "Literature", Body_size_level)) %>%          
-  mutate(dry_weight_mg = ifelse(Family_DNA_corrected=="Tabanidae", 0.0001*(10^4.2208), dry_weight_mg), # DM <- a * L^b with a=0.0001, b=4.2208, L=10mm from Poepperl, R., 1998. Biomass determination of aquatic invertebrates in the Northern German lowland using the relationship between body length and dry mass. Faunistisch-Ökologische Mitteilungen, 7, pp.379-386. https://www.zobodat.at/pdf/Faun-Oekol-Mitt_7_0379-0386.pdf
-         length_mm = ifelse(Family_DNA_corrected=="Tabanidae", 10, length_mm), # range 5.0-15.0 mm (Tab. 1 in https://www.zobodat.at/pdf/Faun-Oekol-Mitt_7_0379-0386.pdf)
-         Indiv_n = ifelse(Family_DNA_corrected=="Tabanidae", 19, Indiv_n), # n=19 individuals (Tab. 1 in https://www.zobodat.at/pdf/Faun-Oekol-Mitt_7_0379-0386.pdf)
-         Body_size_level = ifelse(Family_DNA_corrected=="Tabanidae", "Literature", Body_size_level)) %>% 
-  select(- Dry.weight_mg, - Wet.weight_mg, -Length_mm, 
-         -Wet.weight_mg_sd, -Length_mm_sd, -Dry.weight_mg_sd,
-         - Dry.weight_mg_min, - Dry.weight_mg_max,
-    -Family_DNA_wet_weight_mg, -Family_DNA_length_mm, 
-         -Family_DNA_dry_weight_mg, -Family_DNA_Indiv_n,
-         -Family_DNA_wet_weight_mg_sd, -Family_DNA_length_mm_sd,
-         -Family_DNA_dry_weight_mg_sd, -Family_DNA_dry_weight_mg_min, -Family_DNA_dry_weight_mg_max 
-         ) %>% 
-  rename(Indiv_number_for_dry_weight_estimation=Indiv_n,
-         Level_of_aggregation_for_body_size_estimation=Body_size_level) %>% 
-  left_join(DNA_dat %>% 
-              select(Sp_ID_DNAcorrected, Species) %>%
-              summarise(Species = unique(Species), .by = c("Sp_ID_DNAcorrected")),
-            by = "Sp_ID_DNAcorrected") %>% 
-  relocate(Species, .after = Sp_ID_DNAcorrected) %>% 
-  mutate(Indiv_number_for_dry_weight_estimation = ifelse(
-    dry_weight_mg_sd==0, 1, Indiv_number_for_dry_weight_estimation)) 
-
-traits_final%>% 
+BodySize_Indiv_level %>% 
+  filter(is.na( Family)) %>% 
   print(n=Inf)
 
 
+BodySize_Family <- BodySize_Indiv_level %>% 
+  filter(!is.na(Family)) %>% 
+  summarise(Family_wet_weight = mean(wet_weight_mg, na.rm = TRUE), 
+            Family_wet_weight_sd = sd(wet_weight_mg, na.rm = TRUE),
+             Family_length = mean(length_mm, na.rm = TRUE),
+             Family_length_sd = sd(length_mm, na.rm = TRUE),
+             Family_dry_weight = mean(dry_weight_mg, na.rm = TRUE),
+             Family_dry_weight_sd = sd(dry_weight_mg, na.rm = TRUE),
+             Family_dry_weight_min = min(dry_weight_mg, na.rm = TRUE),
+             Family_dry_weight_max = max(dry_weight_mg, na.rm = TRUE),
+             Family_Indiv_n_wet_weight_n = sum(!is.na(wet_weight_mg)),
+             Family_Indiv_n_dry_weight_n = sum(!is.na(dry_weight_mg)),
+             Family_Indiv_n_length = sum(!is.na(length_mm)),
+            Family_Body_size_level = "Family",
+            .by = "Family") %>%  
+  # replace Inf with NA across all numeric columns: mean(..., na.rm = TRUE) returns Inf when there are no non-missing values in the group (no data to average).
+  mutate(across(where(is.numeric), ~ replace(.x, is.infinite(.x), NA_real_)))
 
-traits_final %>% 
-  select(Species, Sp_ID_DNAcorrected, Family_DNA_corrected,  
-         dry_weight_mg, dry_weight_mg_sd, dry_weight_mg_min, dry_weight_mg_max, 
+BodySize_Family %>% 
+  filter(is.na(Family_length)) %>% 
+  select(Family)
+
+
+BodySize_Indiv_level %>% 
+  filter(Family %in% c("Tipulidae", "Phoridae",  "Scatopsidae")) 
+
+
+
+# Merge body size data, first by morphosp(Sp_ID), Genus, and then by Family
+## fill NA with family values if Sp_ID  is not available, and then fill remaining NA with literature data for missing families (Tipulidae and Tabanidae)
+BodySize_Genus %>% 
+  names()
+
+Body_size_gap_filling <- Taxon_inf %>% 
+  select(Species_ID, Morphosp, Species, Genus, Family) %>%
+  left_join(BodySize_mean_Sp_ID_ %>% 
+              select(Sp_ID, Sp_ID_wet_weight, Sp_ID_wet_weight_sd, Sp_ID_wet_weight_max, 
+              Sp_ID_length, Sp_ID_length_sd, Sp_ID_length_max,
+              Sp_ID_dry_weight, Sp_ID_dry_weight_sd, Sp_ID_dry_weight_min,Sp_ID_dry_weight_max,
+              Indiv_n_wet_weight, Indiv_n_dry_weight_n, Indiv_n_length_n,
+              Sp_ID_Body_size_level),
+            by = c("Species_ID" = "Sp_ID")) %>%
+  left_join(BodySize_Genus, by = c("Genus")) %>%
+  left_join(BodySize_Family, by = c("Family")) %>% 
+# Step 1: fill in  gaps with Genus level measurements:
+  mutate(Resolution_wet_weight = ifelse(is.na(Sp_ID_wet_weight), Genus_Body_size_level, Sp_ID_Body_size_level),
+         Resolution_dry_weight = ifelse(is.na(Sp_ID_dry_weight), Genus_Body_size_level, Sp_ID_Body_size_level),
+         Resolution_length = ifelse(is.na(Sp_ID_length), Genus_Body_size_level, Sp_ID_Body_size_level)) %>%
+
+  mutate(wet_weight_mg = ifelse(is.na(Sp_ID_wet_weight), Genus_wet_weight, Sp_ID_wet_weight),
+         wet_weight_mg_sd = ifelse(is.na(Sp_ID_wet_weight_sd), Genus_wet_weight_sd, Sp_ID_wet_weight_sd),
+         length_mm = ifelse(is.na(Sp_ID_length), Genus_length, Sp_ID_length),
+         length_mm_sd = ifelse(is.na(Sp_ID_length_sd), Genus_length_sd, Sp_ID_length_sd),
+         dry_weight_mg = ifelse(is.na(Sp_ID_dry_weight), Genus_dry_weight, Sp_ID_dry_weight),
+         dry_weight_mg_sd = ifelse(is.na(Sp_ID_dry_weight_sd), Genus_dry_weight_sd, Sp_ID_dry_weight_sd),
+         dry_weight_mg_min = ifelse(is.na(Sp_ID_dry_weight_min), Genus_dry_weight_min, Sp_ID_dry_weight_min),
+         dry_weight_mg_max = ifelse(is.na(Sp_ID_dry_weight_max), Genus_dry_weight_max, Sp_ID_dry_weight_max),
+         Indiv_n_wet_weight = ifelse(is.na(Indiv_n_wet_weight), Genus_Indiv_n_wet_weight_n, Indiv_n_wet_weight),
+         Indiv_n_dry_weight_n = ifelse(is.na(Indiv_n_dry_weight_n), Genus_Indiv_n_dry_weight_n, Indiv_n_dry_weight_n),
+         Indiv_n_length_n = ifelse(is.na(Indiv_n_length_n), Genus_Indiv_n_length, Indiv_n_length_n)
          ) %>%
-  filter(Family_DNA_corrected == "Syrphidae") %>% 
+  # Step 2: fill in  gaps with Familly level measurements:
+  mutate(Resolution_wet_weight = ifelse(is.na(Resolution_wet_weight), Family_Body_size_level, Resolution_wet_weight),
+         Resolution_dry_weight = ifelse(is.na(Resolution_dry_weight), Family_Body_size_level, Resolution_dry_weight),
+         Resolution_length = ifelse(is.na(Resolution_length), Family_Body_size_level, Resolution_length)) %>%
+  
+  mutate(wet_weight_mg = ifelse(is.na(wet_weight_mg), Family_wet_weight, wet_weight_mg),
+         wet_weight_mg_sd = ifelse(is.na(wet_weight_mg_sd), Family_wet_weight_sd, wet_weight_mg_sd),
+         length_mm = ifelse(is.na(length_mm), Family_length, length_mm),
+         length_mm_sd = ifelse(is.na(length_mm_sd), Family_length_sd, length_mm_sd),
+         dry_weight_mg = ifelse(is.na(dry_weight_mg), Family_dry_weight, dry_weight_mg),
+         dry_weight_mg_sd = ifelse(is.na(dry_weight_mg_sd), Family_dry_weight_sd, dry_weight_mg_sd),
+         dry_weight_mg_min = ifelse(is.na(dry_weight_mg_min), Family_dry_weight_min, dry_weight_mg_min),
+         dry_weight_mg_max = ifelse(is.na(dry_weight_mg_max), Family_dry_weight_max, dry_weight_mg_max),
+         Indiv_n_wet_weight = ifelse(is.na(Indiv_n_wet_weight), Family_Indiv_n_wet_weight_n, Indiv_n_wet_weight),
+         Indiv_n_dry_weight_n = ifelse(is.na(Indiv_n_dry_weight_n), Family_Indiv_n_dry_weight_n, Indiv_n_dry_weight_n),
+         Indiv_n_length_n = ifelse(is.na(Indiv_n_length_n), Family_Indiv_n_length, Indiv_n_length_n)) %>% 
+  
+  select(Species_ID, Morphosp, wet_weight_mg, wet_weight_mg_sd, length_mm, length_mm_sd, dry_weight_mg, dry_weight_mg_sd, dry_weight_mg_min, dry_weight_mg_max,
+         Indiv_n_wet_weight, Indiv_n_dry_weight_n, Indiv_n_length_n,
+         Resolution_wet_weight, Resolution_dry_weight, Resolution_length,
+         Species, Genus, Family) 
+  
+
+
+## 1.3) Check remained gaps   -------------------------------
+
+# What is missing on Species/Genus/Familly level?
+Body_size_gap_filling %>% 
+  select(Species_ID, Morphosp, 
+         Resolution_wet_weight, Resolution_dry_weight, Resolution_length, Species, Genus, Family) %>% 
+  filter(if_any(all_of(c("Resolution_length", "Resolution_wet_weight", "Resolution_dry_weight")), is.na)) %>% 
+  print(n=Inf) 
+
+
+# Check missing in which dataset:
+
+# merge with taxon dataset
+Taxon_inf_full <- read_csv("data/raw_data/SpID_taxonomic_info.csv") %>%
+  rename(Morphosp = "Full name ID species/morphospecies(for papaer2)") %>%
+  group_by(Morphosp) %>%
+  # collapse to one row per Species_ID with taking first non-missing values
+  summarise(
+    across(everything(), ~ dplyr::first(na.omit(.x))),  
+    .groups = "drop")
+
+names(Taxon_inf_full)
+
+
+# which gaps for which dataset? 
+Body_size_gap_filling_ <- Body_size_gap_filling %>% 
+  filter(is.na(Resolution_length)) %>% 
+  select(Species_ID, Morphosp) %>% 
+  left_join(Taxon_inf_full %>% 
+              select(Morphosp, Gossner_Petermann_2009_011, Petermann_artificial_2015_2016, 
+              Petermann_natural_2014, Natural_2024_2025, Taxon_in_data,
+              Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, 
+              Infraorder, Suborder, Order), 
+            by = c("Morphosp")) 
+
+Body_size_gap_filling_%>% 
+  print(n=Inf) 
+
+# What is missing in Natural_2024_2025?
+Body_size_gap_filling_ %>% 
+  filter(!is.na(Natural_2024_2025)) %>%
+  print(n=Inf) %>% 
+  select(Species_ID, Morphosp)
+
+Body_size_gap_filling %>% 
+  select(Species_ID, Morphosp, 
+         Resolution_wet_weight, Resolution_dry_weight, Resolution_length) %>% 
+  filter(if_any(all_of(c("Resolution_length", "Resolution_wet_weight", "Resolution_dry_weight")), is.na)) %>% 
+  left_join(Taxon_inf_full %>% 
+              select(Morphosp, Natural_2024_2025, Taxon_in_data,
+                     Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, 
+                     Infraorder, Suborder, Order), 
+            by = c("Morphosp")) %>% 
+  filter(!is.na(Natural_2024_2025)) %>%
+  print(n=Inf) 
+
+## 1.4) Full metadata on filled body size: ------------------------------------------
+
+for_literature_search <- Body_size_gap_filling %>% 
+  select(Species_ID, Morphosp, 
+         Resolution_wet_weight, Resolution_dry_weight, Resolution_length) %>% 
+  filter( is.na(Resolution_dry_weight) | Resolution_dry_weight != "Family") %>% 
+  #  select(Species_ID, Morphosp) %>% 
+  left_join(Taxon_inf_full %>% 
+              select(Morphosp, Gossner_Petermann_2009_011, Petermann_artificial_2015_2016, 
+                     Petermann_natural_2014, Natural_2024_2025, Taxon_in_data,
+                     Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, 
+                     Infraorder, Suborder, Order), 
+            by = c("Morphosp"))
+
+
+for_literature_search %>%
+  print(n=Inf) 
+
+for_literature_search %>%
+  write_csv("data/for_literature_search.csv")
+
+# for species level:
+for_literature_search %>% 
+  filter(!is.na(Species)) %>% 
+  filter(Resolution_length != "Sp_ID"  |  is.na(Resolution_length) ) %>% 
   print(n=Inf)
+# Can we find literature data for these species? If not, we can use genus level data for gap filling.
 
-write_csv(traits_final, "data/processed_data/Traits_2023_2024_final.csv")
+
+# for genus level:
+for_literature_search %>% 
+  filter(!is.na(Genus)) %>% 
+  filter(Resolution_length != "Sp_ID"  |  is.na(Resolution_length) ) %>% 
+  filter(Resolution_length != "Genus"  |  is.na(Resolution_length) ) %>% 
+  print(n=Inf) 
+# All genus level data are available in our own measurements, so we do not need to search for literature data for genus level.
 
 
-# are traits repetitive for the same Sp_ID_DNAcorrected? 
-traits_final %>% 
-  group_by(Sp_ID_DNAcorrected, dry_weight_mg,dry_weight_mg_sd,
-           #wet_weight_mg,	length_mm,	
-           ) %>% 
-  count() %>% ungroup() %>% 
-  arrange(desc(n)) %>%
+# for familly level:
+for_literature_search %>% 
+  filter(!is.na(Family)) %>% 
+  filter(Resolution_length != "Sp_ID"  |  is.na(Resolution_length) ) %>% 
+  filter(Resolution_length != "Genus"  |  is.na(Resolution_length) ) %>% 
+  filter(Resolution_length != "Family"  |  is.na(Resolution_length) ) %>% 
   print(n=Inf)
-# Yes, same as above
+# Genus Thera is missing
+
+# 2) Gapfill with literature data ----------------------------------------
+
+# created by "prepare_data/Body_size_Odontomyia_sp.R"
+Odontomyia_sp <- read_csv("data/literature_data/Literature_body_size_Odontomyia_sp.csv")
+# created by "prepare_data/Body_size_Lepiseodina_Eupachygaster.R"
+Lepiseodina_Eupachygaster <- read_csv("data/literature_data/Literature_body_size_Lepiseodina_Eupachygaster.csv")
+
+Body_size_gap_filling_final  <- Body_size_gap_filling %>% 
+  # replaces  missing values (NA or NaN) and preserves existing measurements:
+  # for Odontomyia annulata
+  rows_patch(Odontomyia_sp, by = "Species_ID") %>% 
+  # for Lepiseodina tristis and Eupachygaster tarsalis
+  rows_patch(Lepiseodina_Eupachygaster, by = "Species_ID")
+
+# checks:
+Body_size_gap_filling_final %>% 
+  filter(Species_ID == "O_annulata") %>% 
+  print(width = Inf)
+
+Body_size_gap_filling_final %>% 
+  filter(Species_ID == "L.tristis_E.tarsalis") %>% 
+  print(width = Inf)
+
+# Final_body_data_Natural_2024_2025 -----------------------------------------
+
+names(Body_size_gap_filling_final)
+
+Body_size_gap_filling_final %>% 
+  group_by(Species_ID) %>%
+  summarise(n = n(), .groups = "drop") %>% 
+  arrange(desc(n)) 
+
+Final_body_data_Natural_2024_2025 <- Taxon_inf_full %>% 
+  filter(!is.na(Natural_2024_2025)) %>%
+  select(-c(Gossner_Petermann_2009_011, Petermann_artificial_2015_2016, 
+            Petermann_natural_2014, Natural_2024_2025, Taxon_in_data, Species_problem_in_data)) %>% 
+  left_join(Body_size_gap_filling_final %>% 
+              select(Morphosp, 
+                     dry_weight_mg, dry_weight_mg_sd, dry_weight_mg_min, dry_weight_mg_max,
+                     Indiv_n_dry_weight_n, Resolution_dry_weight),
+            by = c("Morphosp")) %>%
+  relo
+  
+  Body_size_gap_filling_final %>% 
+    select(Species_ID, Morphosp, 
+           dry_weight_mg, dry_weight_mg_sd, dry_weight_mg_min, dry_weight_mg_max,
+         Resolution_dry_weight) %>% 
+  left_join(Taxon_inf_full %>% 
+              select(Morphosp, Natural_2024_2025, 
+                     Species, Genus, Tribe, Subfamily, Family, Superfamily, Clade, 
+                     Infraorder, Suborder, Order), 
+            by = c("Morphosp")) %>% 
+  filter(!is.na(Natural_2024_2025)) 
 
 
-# grouped traits by Sp_ID_DNAcorrected
-traits_final_DNA_grouped <- traits_final %>%
-  summarise(length_mm = unique(length_mm),
-            length_mm_sd = unique(length_mm_sd),
-            dry_weight_mg = unique(dry_weight_mg),
-            dry_weight_mg_sd = unique(dry_weight_mg_sd),
-            dry_weight_mg_min = unique(dry_weight_mg_min),
-            dry_weight_mg_max = unique(dry_weight_mg_max),
-            Indiv_number_for_dry_weight_estimation = unique(Indiv_number_for_dry_weight_estimation),
-            Level_of_aggregation_for_body_size_estimation = unique(Level_of_aggregation_for_body_size_estimation),
-            predator = unique(predator),
-            decomposer = unique(decomposer),
-            Treehole_specialist = unique(Treehole_specialist),
-            .by = c("Sp_ID_DNAcorrected", "Species", 
-                    "Family_DNA_corrected", "Genus_DNA_corrected"))
+Final_body_data_Natural_2024_2025 %>% 
+  print(n=Inf) 
 
 
-traits_final_DNA_grouped %>%
-#  mutate(length_mm=round(length_mm, 2),
-#         dry_weight_mg=round(dry_weight_mg, 3)) %>%
-  write_csv("data/processed_data/Traits_2023_2024_final_DNA_corrected.csv")
+
 
 
 # ENVIRONMENTAL DATA  --------------------------

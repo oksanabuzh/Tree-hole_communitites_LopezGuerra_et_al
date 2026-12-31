@@ -32,8 +32,10 @@ dm_ethanol_lookup <- tribble(
   "P_serricornis",      27,            24,          30,          31,           1.10,                     "Strong (heavy sclerotized tergites)",    "Dense chitinous armor minimizes both ethanol dehydration and mass loss","Burgherr & Meyer (1997); Mahrlein et al. (2016)",
   "Phaonia_subventa",   21,            18,          24,          26,           1.20,                     "Moderate-to-strong (tough cuticle)",     "Predatory lipid/protein stores partially leached by ethanol",          "Sohlstrom et al. (2018); Mahrlein et al. (2016)",
   "Psy6",               20,            17,          23,          25,           1.18,                     "Moderate (dorsal tergal plates)",        "Dorsal sclerites stabilize shape; moderate ethanol lipid loss",        "Mahrlein et al. (2016)",
-  "Unk_Dip1",           18,            15,          22,          23,           1.20,                     "Weak-to-moderate (generalized Diptera)", "Order-level ethanol dehydration and lipid-leaching average",           "Mahrlein et al. (2016)"
-)
+  "Unk_Dip1",           18,            15,          22,          23,           1.20,                     "Weak-to-moderate (generalized Diptera)", "Order-level ethanol dehydration and lipid-leaching average",           "Mahrlein et al. (2016)",
+  "Atr",                19,            16,          22,          24,           1.18,                     "Moderate (tuberculate/setose cuticle)",  "Dorsoventrally flattened body with dorsal processes; moderate lipid loss", "Benke et al. (1999); Mahrlein et al. (2016)",
+  "Sylvicola_sp",       17,            14,          20,          22,           1.23,                     "Weak (smooth, elongated cylindrical)",   "Soft saprophagous body; strong hemolymph dehydration and gut detritus", "Sohlstrom et al. (2018); Mahrlein et al. (2016)"
+  )
 
 write_csv(dm_ethanol_lookup, "data/literature_data/Body_dry_matter_content.csv")
 
